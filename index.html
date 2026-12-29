@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Trennilogi – häälkatse 2</title>
+<title>Trennilogi – katse 3</title>
 <style>
 body {
   font-family: system-ui, sans-serif;
@@ -11,132 +11,285 @@ body {
   text-align: center;
 }
 button {
-  font-size: 20px;
-  padding: 16px;
-  margin: 8px;
+  font-size: 18px;
+  padding: 15px;
+  margin: 6px;
+}
+#timer {
+  font-size: 64px;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+}
+#state {
+  font-size: 22px;
+  font-weight: bold;
 }
 #heard {
   font-size: 24px;
   font-weight: bold;
 }
-#diagnostics {
-  font-size: 14px;
-  white-space: pre-wrap;
+#answer {
+  font-size: 20px;
+}
+#summary {
+  white-space: pre-line;
 }
 </style>
 </head>
 <body>
 
 <h1>Trennilogi</h1>
-<p>Eestikeelse hääljuhtimise katse 2</p>
+<p>Tehniline katse 3</p>
 
-<button onclick="start()">🎤 Kuula</button>
-<button onclick="stop()">Peata kuulamine</button>
+<div id="state">Valmis alustama</div>
+<div id="timer">00:00</div>
+<p id="summary"></p>
+
+<button onclick="startListening()">🎤 Kuula</button>
+<button onclick="stopListening()">Peata kuulamine</button>
 <button onclick="speak('Jep! Alustame treeningut.')">
 🔊 Testi häält
 </button>
 
-<p id="status">Ootel</p>
+<p id="status">Mikrofon ootel</p>
 <p id="heard">–</p>
 <p id="answer"></p>
 <p id="audioStatus"></p>
 
-<details>
-<summary>Saadaolevad hääled</summary>
-<p id="diagnostics"></p>
-</details>
-
 <script>
+const $ = id => document.getElementById(id);
+
 const SpeechRecognition =
   window.SpeechRecognition ||
   window.webkitSpeechRecognition;
-
-const status = document.getElementById("status");
-const heard = document.getElementById("heard");
-const answer = document.getElementById("answer");
-const audioStatus = document.getElementById("audioStatus");
 
 let recognition = null;
 let currentSpeech = null;
 let pendingAnswer = null;
 
-function showVoices() {
+let state = "ready";
+let elapsed = 0;
+let startedAt = null;
+let repetitions = null;
+let history = [];
+
+function activeTime() {
+  return elapsed + (
+    state === "running"
+      ? performance.now() - startedAt
+      : 0
+  );
+}
+
+function formatTime(ms) {
+  const seconds = Math.floor(ms / 1000);
+  const minutes = Math.floor(seconds / 60);
+  return String(minutes).padStart(2, "0")
+    + ":" +
+    String(seconds % 60).padStart(2, "0");
+}
+
+function render() {
+  const labels = {
+    ready: "Valmis alustama",
+    running: "Harjutus käib",
+    paused: "Harjutus pausil",
+    finished: "Harjutus lõpetatud"
+  };
+
+  $("state").textContent = labels[state];
+  $("timer").textContent = formatTime(activeTime());
+
+  $("summary").textContent =
+    state === "finished"
+      ? "Harjutuse kestus: " + formatTime(elapsed)
+        + "\nKordused: " + (repetitions ?? "–")
+      : "";
+}
+
+setInterval(render, 100);
+
+function saveState() {
+  history.push({
+    state,
+    elapsed: activeTime(),
+    repetitions
+  });
+}
+
+function undo() {
+  if (!history.length) return "Oota, mida?";
+
+  const previous = history.pop();
+
+  state = previous.state;
+  elapsed = previous.elapsed;
+  repetitions = previous.repetitions;
+  startedAt = state === "running"
+    ? performance.now()
+    : null;
+
+  render();
+  return "Viimane toiming tühistatud.";
+}
+
+function getRepetitions(command) {
+  const number = command.match(/\d+/);
+
+  if (number) return Number(number[0]);
+
+  const words = {
+    "üks": 1,
+    "kaks": 2,
+    "kolm": 3,
+    "neli": 4,
+    "viis": 5,
+    "kuus": 6,
+    "seitse": 7,
+    "kaheksa": 8,
+    "üheksa": 9,
+    "kümme": 10,
+    "üksteist": 11,
+    "kaksteist": 12,
+    "kolmteist": 13,
+    "neliteist": 14,
+    "viisteist": 15,
+    "kuusteist": 16,
+    "seitseteist": 17,
+    "kaheksateist": 18,
+    "üheksateist": 19,
+    "kakskümmend": 20
+  };
+
+  const text = command
+    .replace("lõpetasin", "")
+    .replace(/[.,!?]/g, "")
+    .replace(/\bkordust\b/g, "")
+    .trim();
+
+  return words[text] ?? null;
+}
+
+function processCommand(text) {
+  const command = text.toLowerCase().trim();
+
+  if (command.includes("stopp")) {
+    return undo();
+  }
+
+  if (command.includes("alustan")) {
+    if (state !== "ready" && state !== "finished") {
+      return "Oota, mida?";
+    }
+
+    saveState();
+    elapsed = 0;
+    repetitions = null;
+    startedAt = performance.now();
+    state = "running";
+    render();
+    return "Jep!";
+  }
+
+  if (command.includes("ootele")) {
+    if (state !== "running") return "Oota, mida?";
+
+    saveState();
+    elapsed = activeTime();
+    startedAt = null;
+    state = "paused";
+    render();
+    return "Ootel.";
+  }
+
+  if (command.includes("jätkame")) {
+    if (state !== "paused") return "Oota, mida?";
+
+    saveState();
+    startedAt = performance.now();
+    state = "running";
+    render();
+    return "Jep!";
+  }
+
+  if (command.includes("lõpetasin")) {
+    if (state !== "running" && state !== "paused") {
+      return "Oota, mida?";
+    }
+
+    saveState();
+    elapsed = activeTime();
+    startedAt = null;
+    repetitions = getRepetitions(command);
+    state = "finished";
+    render();
+    return "Ta-daaa!";
+  }
+
+  return "Oota, mida?";
+}
+
+function speak(message) {
+  $("answer").textContent = message;
+
   if (!("speechSynthesis" in window)) {
-    document.getElementById("diagnostics").textContent =
+    $("audioStatus").textContent =
       "Kõnesüntees pole toetatud.";
     return;
   }
 
-  const voices = speechSynthesis.getVoices();
-
-  document.getElementById("diagnostics").textContent =
-    voices.length
-      ? voices.map(v => v.name + " (" + v.lang + ")").join("\n")
-      : "Häälte nimekiri on tühi.";
-}
-
-if ("speechSynthesis" in window) {
-  showVoices();
-  speechSynthesis.onvoiceschanged = showVoices;
-}
-
-function speak(message) {
-  answer.textContent = message;
-
-  if (!("speechSynthesis" in window)) {
-    audioStatus.textContent = "Kõnesüntees pole toetatud.";
-    return;
-  }
-
-  speechSynthesis.cancel();
-
-  const voices = speechSynthesis.getVoices();
-  const estonianVoice = voices.find(
-    v => v.lang.toLowerCase().startsWith("et")
-  );
-
   const speech = new SpeechSynthesisUtterance(message);
   currentSpeech = speech;
 
-  if (estonianVoice) {
-    speech.voice = estonianVoice;
-    speech.lang = estonianVoice.lang;
-  } else {
-    speech.lang = "et-EE";
+  const voice = speechSynthesis.getVoices().find(
+    v => v.lang.toLowerCase().startsWith("et")
+  );
+
+  speech.lang = "et-EE";
+
+  if (voice) {
+    speech.voice = voice;
+    speech.lang = voice.lang;
   }
 
   speech.rate = 1;
 
-  audioStatus.textContent = estonianVoice
-    ? "Valitud hääl: " + estonianVoice.name
+  $("audioStatus").textContent = voice
+    ? "Valitud hääl: " + voice.name
     : "Eestikeelset häält nimekirjas ei leitud.";
 
-  speech.onstart = () => {
-    audioStatus.textContent += "\nKõne käivitus.";
-  };
-
   speech.onend = () => {
-    audioStatus.textContent += "\nKõne lõpetatud.";
+    $("audioStatus").textContent +=
+      " · Kõne lõpetatud.";
+    currentSpeech = null;
   };
 
   speech.onerror = event => {
-    audioStatus.textContent += "\nHeliviga: " + event.error;
+    $("audioStatus").textContent +=
+      " · Heliviga: " + event.error;
+    currentSpeech = null;
   };
 
   speechSynthesis.speak(speech);
 }
 
-function start() {
+function startListening() {
   if (!SpeechRecognition) {
-    status.textContent = "Kõnetuvastus pole toetatud.";
+    $("status").textContent =
+      "Kõnetuvastus pole toetatud.";
     return;
   }
 
   if (recognition) return;
 
-  heard.textContent = "–";
-  answer.textContent = "";
-  audioStatus.textContent = "";
+  if (currentSpeech) {
+    $("status").textContent = "Oota häälvastuse lõppu.";
+    return;
+  }
+
+  $("heard").textContent = "–";
+  $("answer").textContent = "";
+  $("audioStatus").textContent = "";
   pendingAnswer = null;
 
   recognition = new SpeechRecognition();
@@ -144,44 +297,29 @@ function start() {
   recognition.interimResults = false;
   recognition.continuous = false;
 
-  status.textContent = "Käivitan mikrofoni...";
+  $("status").textContent = "Käivitan mikrofoni...";
 
   recognition.onstart = () => {
-    status.textContent = "Kuulan...";
+    $("status").textContent = "Kuulan...";
   };
 
   recognition.onresult = event => {
-    const transcript = event.results[0][0].transcript;
-    heard.textContent = transcript;
-
-    const command = transcript.toLowerCase().trim();
-
-    if (command.includes("alustan")) {
-      pendingAnswer = "Jep!";
-    } else if (command.includes("lõpetasin")) {
-      pendingAnswer = "Ta-daaa!";
-    } else if (command.includes("jätkame")) {
-      pendingAnswer = "Jep!";
-    } else if (command.includes("ootele")) {
-      pendingAnswer = "Ootel.";
-    } else if (command.includes("stopp")) {
-      pendingAnswer = "Stopp.";
-    } else {
-      pendingAnswer = "Oota, mida?";
-    }
-
-    answer.textContent = pendingAnswer;
+    const text = event.results[0][0].transcript;
+    $("heard").textContent = text;
+    pendingAnswer = processCommand(text);
+    $("answer").textContent = pendingAnswer;
   };
 
   recognition.onerror = event => {
-    status.textContent = "Kõnetuvastuse viga: " + event.error;
+    $("status").textContent =
+      "Kõnetuvastuse viga: " + event.error;
   };
 
   recognition.onend = () => {
     recognition = null;
 
-    if (!status.textContent.includes("viga")) {
-      status.textContent = "Ootel";
+    if (!$("status").textContent.includes("viga")) {
+      $("status").textContent = "Mikrofon ootel";
     }
 
     if (pendingAnswer) {
@@ -195,20 +333,17 @@ function start() {
     recognition.start();
   } catch (error) {
     recognition = null;
-    status.textContent = error.message;
+    $("status").textContent = error.message;
   }
 }
 
-function stop() {
+function stopListening() {
   pendingAnswer = null;
   if (recognition) recognition.abort();
-
-  if ("speechSynthesis" in window) {
-    speechSynthesis.cancel();
-  }
-
-  status.textContent = "Peatatud";
+  $("status").textContent = "Kuulamine peatatud";
 }
+
+render();
 </script>
 </body>
 </html>
