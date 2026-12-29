@@ -1,0 +1,478 @@
+
+<!DOCTYPE html>
+<html lang="et">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trennilogi – katse 5</title>
+<style>
+body {
+  font-family: system-ui, sans-serif;
+  padding: 24px;
+  text-align: center;
+}
+button {
+  font-size: 18px;
+  padding: 15px;
+  margin: 6px;
+}
+#timer {
+  font-size: 64px;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+}
+#state, #status, #heard, #answer {
+  font-size: 22px;
+}
+#state, #answer {
+  font-weight: bold;
+}
+#summary {
+  white-space: pre-line;
+  font-size: 20px;
+}
+#log {
+  font-size: 13px;
+  white-space: pre-wrap;
+  text-align: left;
+  background: #eee;
+  padding: 12px;
+  border-radius: 8px;
+}
+</style>
+</head>
+<body>
+
+<h1>Trennilogi</h1>
+<p>Tehniline katse 5 – käed-vaba treening</p>
+
+<div id="state">Valmis alustama</div>
+<div id="timer">00:00</div>
+<p id="summary"></p>
+
+<button onclick="activate()">🎤 Alusta kuulamist</button>
+<button onclick="deactivate()">⏹ Peata kuulamine</button>
+
+<p id="status">Mikrofon ootel</p>
+<p id="heard">–</p>
+<p id="answer"></p>
+
+<details>
+<summary>Tehniline logi</summary>
+<p>Kuulamiskordi: <span id="count">0</span></p>
+<div id="log"></div>
+</details>
+
+<script>
+const $ = id => document.getElementById(id);
+
+const SpeechRecognition =
+  window.SpeechRecognition ||
+  window.webkitSpeechRecognition;
+
+let enabled = false;
+let recognition = null;
+let currentSpeech = null;
+let pendingAnswer = null;
+let restartTimer = null;
+let speechTimeout = null;
+let count = 0;
+let failures = 0;
+
+let state = "ready";
+let elapsed = 0;
+let startedAt = null;
+let repetitions = null;
+let history = [];
+
+function log(message) {
+  const time = new Date().toLocaleTimeString("et-EE");
+
+  $("log").textContent =
+    time + " – " + message + "\n" +
+    $("log").textContent.slice(0, 5000);
+}
+
+function activeTime() {
+  return elapsed + (
+    state === "running"
+      ? performance.now() - startedAt
+      : 0
+  );
+}
+
+function formatTime(ms) {
+  const seconds = Math.floor(ms / 1000);
+  const minutes = Math.floor(seconds / 60);
+
+  return String(minutes).padStart(2, "0")
+    + ":" +
+    String(seconds % 60).padStart(2, "0");
+}
+
+function render() {
+  const labels = {
+    ready: "Valmis alustama",
+    running: "Harjutus käib",
+    paused: "Harjutus pausil",
+    finished: "Harjutus lõpetatud"
+  };
+
+  $("state").textContent = labels[state];
+  $("timer").textContent = formatTime(activeTime());
+
+  $("summary").textContent =
+    state === "finished"
+      ? "Harjutuse kestus: " + formatTime(elapsed)
+        + "\nKordused: " + (repetitions ?? "–")
+      : "";
+}
+
+setInterval(render, 100);
+
+function saveState() {
+  history.push({
+    state,
+    elapsed: activeTime(),
+    repetitions
+  });
+}
+
+function undo() {
+  if (!history.length) return "Oota, mida?";
+
+  const previous = history.pop();
+
+  state = previous.state;
+  elapsed = previous.elapsed;
+  repetitions = previous.repetitions;
+
+  startedAt = state === "running"
+    ? performance.now()
+    : null;
+
+  render();
+  return "Viimane toiming tühistatud.";
+}
+
+function getRepetitions(command) {
+  const number = command.match(/\d+/);
+
+  if (number) return Number(number[0]);
+
+  const words = {
+    "üks": 1,
+    "kaks": 2,
+    "kolm": 3,
+    "neli": 4,
+    "viis": 5,
+    "kuus": 6,
+    "seitse": 7,
+    "kaheksa": 8,
+    "üheksa": 9,
+    "kümme": 10,
+    "üksteist": 11,
+    "kaksteist": 12,
+    "kolmteist": 13,
+    "neliteist": 14,
+    "viisteist": 15,
+    "kuusteist": 16,
+    "seitseteist": 17,
+    "kaheksateist": 18,
+    "üheksateist": 19,
+    "kakskümmend": 20
+  };
+
+  const text = command
+    .replace("lõpetasin", "")
+    .replace(/[.,!?]/g, "")
+    .replace(/\bkordust\b/g, "")
+    .trim();
+
+  return words[text] ?? null;
+}
+
+function processCommand(text) {
+  const command = text
+    .toLowerCase()
+    .replace(/[.,!?]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (command === "stopp") {
+    return undo();
+  }
+
+  if (command === "alustan") {
+    if (state !== "ready" && state !== "finished") {
+      return "Oota, mida?";
+    }
+
+    saveState();
+    elapsed = 0;
+    repetitions = null;
+    startedAt = performance.now();
+    state = "running";
+    render();
+    return "Jep!";
+  }
+
+  if (command === "ootele") {
+    if (state !== "running") return "Oota, mida?";
+
+    saveState();
+    elapsed = activeTime();
+    startedAt = null;
+    state = "paused";
+    render();
+    return "Ootel.";
+  }
+
+  if (command === "jätkame") {
+    if (state !== "paused") return "Oota, mida?";
+
+    saveState();
+    startedAt = performance.now();
+    state = "running";
+    render();
+    return "Jep!";
+  }
+
+  if (
+    command === "lõpetasin" ||
+    command.startsWith("lõpetasin ")
+  ) {
+    if (state !== "running" && state !== "paused") {
+      return "Oota, mida?";
+    }
+
+    const reps = getRepetitions(command);
+
+    if (command !== "lõpetasin" && reps === null) {
+      return "Oota, mida?";
+    }
+
+    saveState();
+    elapsed = activeTime();
+    startedAt = null;
+    repetitions = reps;
+    state = "finished";
+    render();
+    return "Ta-daaa!";
+  }
+
+  return null;
+}
+
+function scheduleListening(delay = 500) {
+  clearTimeout(restartTimer);
+
+  if (!enabled) return;
+
+  restartTimer = setTimeout(listen, delay);
+}
+
+function activate() {
+  if (enabled) return;
+
+  if (!SpeechRecognition) {
+    $("status").textContent =
+      "Kõnetuvastus pole toetatud.";
+    return;
+  }
+
+  enabled = true;
+  failures = 0;
+  log("Käed-vaba režiim aktiveeritud.");
+  listen();
+}
+
+function deactivate() {
+  enabled = false;
+  clearTimeout(restartTimer);
+  clearTimeout(speechTimeout);
+  pendingAnswer = null;
+
+  if (recognition) recognition.abort();
+
+  currentSpeech = null;
+
+  if ("speechSynthesis" in window) {
+    speechSynthesis.cancel();
+  }
+
+  $("status").textContent = "Kuulamine peatatud";
+  log("Käed-vaba režiim peatatud.");
+}
+
+function speak(message) {
+  $("answer").textContent = message;
+
+  if (!("speechSynthesis" in window)) {
+    log("Kõnesüntees pole toetatud.");
+    scheduleListening();
+    return;
+  }
+
+  $("status").textContent = "Vastan...";
+  log("Häälvastus: " + message);
+
+  const speech = new SpeechSynthesisUtterance(message);
+  currentSpeech = speech;
+
+  const voice = speechSynthesis.getVoices().find(
+    v => v.lang.toLowerCase().startsWith("et")
+  );
+
+  speech.lang = "et-EE";
+
+  if (voice) {
+    speech.voice = voice;
+    speech.lang = voice.lang;
+  }
+
+  function finished() {
+    if (currentSpeech !== speech) return;
+
+    clearTimeout(speechTimeout);
+    currentSpeech = null;
+
+    if (enabled) {
+      $("status").textContent = "Taastan kuulamist...";
+      scheduleListening(500);
+    }
+  }
+
+  speech.onend = () => {
+    log("Häälvastus lõpetatud.");
+    finished();
+  };
+
+  speech.onerror = event => {
+    log("Heliviga: " + event.error);
+    finished();
+  };
+
+  speechTimeout = setTimeout(() => {
+    if (currentSpeech !== speech) return;
+
+    log("Häälvastuse ajalimiit.");
+    finished();
+    speechSynthesis.cancel();
+  }, 10000);
+
+  try {
+    speechSynthesis.speak(speech);
+  } catch (error) {
+    log("Heliviga: " + error.message);
+    finished();
+  }
+}
+
+function listen() {
+  if (!enabled || recognition || currentSpeech) return;
+
+  pendingAnswer = null;
+
+  const session = new SpeechRecognition();
+  recognition = session;
+
+  session.lang = "et-EE";
+  session.interimResults = false;
+  session.continuous = tru;
+
+  $("status").textContent = "Käivitan mikrofoni...";
+
+  session.onstart = () => {
+    if (!enabled) {
+      session.abort();
+      return;
+    }
+
+    count++;
+    $("count").textContent = count;
+    $("status").textContent = "🟢 Kuulan...";
+    log("Mikrofon käivitus.");
+  };
+
+  session.onresult = event => {
+    if (!enabled || recognition !== session) return;
+
+    failures = 0;
+
+    const text = event.results[event.resultIndex][0].transcript;
+
+    $("heard").textContent = text;
+    log("Kuulsin: " + text);
+
+    pendingAnswer = processCommand(text);
+    if (pendingAnswer) {
+  session.stop();
+}
+    if (!pendingAnswer) {
+      log("Kõrvaline kõne – jätkan kuulamist.");
+    }
+  };
+
+  session.onerror = event => {
+    log("Kõnetuvastus: " + event.error);
+
+    if (event.error === "no-speech") {
+      failures = 0;
+      return;
+    }
+
+    if (!enabled) return;
+
+    failures++;
+
+    if (
+      event.error === "not-allowed" ||
+      event.error === "service-not-allowed" ||
+      failures >= 3
+    ) {
+      enabled = false;
+      $("status").textContent =
+        "Kuulamine katkes: " + event.error;
+    }
+  };
+
+  session.onend = () => {
+    if (recognition !== session) return;
+
+    recognition = null;
+
+    if (!enabled) return;
+
+    if (pendingAnswer) {
+      const message = pendingAnswer;
+      pendingAnswer = null;
+      speak(message);
+    } else {
+      $("status").textContent = "Taastan kuulamist...";
+      scheduleListening(700);
+    }
+  };
+
+  try {
+    session.start();
+  } catch (error) {
+    recognition = null;
+    failures++;
+
+    log("Käivitamisviga: " + error.message);
+
+    if (failures >= 3) {
+      enabled = false;
+      $("status").textContent = "Kuulamine katkes.";
+    } else {
+      scheduleListening(1000);
+    }
+  }
+}
+
+render();
+</script>
+
+</body>
+</html>
