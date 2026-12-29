@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Trennilogi – häälkatse</title>
+<title>Trennilogi – häälkatse 2</title>
 <style>
 body {
   font-family: system-ui, sans-serif;
@@ -13,24 +13,38 @@ body {
 button {
   font-size: 20px;
   padding: 16px;
-  margin: 10px;
+  margin: 8px;
 }
 #heard {
   font-size: 24px;
   font-weight: bold;
 }
+#diagnostics {
+  font-size: 14px;
+  white-space: pre-wrap;
+}
 </style>
 </head>
 <body>
+
 <h1>Trennilogi</h1>
-<p>Eestikeelse hääljuhtimise katse</p>
+<p>Eestikeelse hääljuhtimise katse 2</p>
 
 <button onclick="start()">🎤 Kuula</button>
 <button onclick="stop()">Peata kuulamine</button>
+<button onclick="speak('Jep! Alustame treeningut.')">
+🔊 Testi häält
+</button>
 
 <p id="status">Ootel</p>
 <p id="heard">–</p>
 <p id="answer"></p>
+<p id="audioStatus"></p>
+
+<details>
+<summary>Saadaolevad hääled</summary>
+<p id="diagnostics"></p>
+</details>
 
 <script>
 const SpeechRecognition =
@@ -38,12 +52,77 @@ const SpeechRecognition =
   window.webkitSpeechRecognition;
 
 const status = document.getElementById("status");
-let recognition;
+const heard = document.getElementById("heard");
+const answer = document.getElementById("answer");
+const audioStatus = document.getElementById("audioStatus");
+
+let recognition = null;
+let currentSpeech = null;
+let pendingAnswer = null;
+
+function showVoices() {
+  if (!("speechSynthesis" in window)) {
+    document.getElementById("diagnostics").textContent =
+      "Kõnesüntees pole toetatud.";
+    return;
+  }
+
+  const voices = speechSynthesis.getVoices();
+
+  document.getElementById("diagnostics").textContent =
+    voices.length
+      ? voices.map(v => v.name + " (" + v.lang + ")").join("\n")
+      : "Häälte nimekiri on tühi.";
+}
+
+if ("speechSynthesis" in window) {
+  showVoices();
+  speechSynthesis.onvoiceschanged = showVoices;
+}
 
 function speak(message) {
-  document.getElementById("answer").textContent = message;
+  answer.textContent = message;
+
+  if (!("speechSynthesis" in window)) {
+    audioStatus.textContent = "Kõnesüntees pole toetatud.";
+    return;
+  }
+
+  speechSynthesis.cancel();
+
+  const voices = speechSynthesis.getVoices();
+  const estonianVoice = voices.find(
+    v => v.lang.toLowerCase().startsWith("et")
+  );
+
   const speech = new SpeechSynthesisUtterance(message);
-  speech.lang = "et-EE";
+  currentSpeech = speech;
+
+  if (estonianVoice) {
+    speech.voice = estonianVoice;
+    speech.lang = estonianVoice.lang;
+  } else {
+    speech.lang = "et-EE";
+  }
+
+  speech.rate = 1;
+
+  audioStatus.textContent = estonianVoice
+    ? "Valitud hääl: " + estonianVoice.name
+    : "Eestikeelset häält nimekirjas ei leitud.";
+
+  speech.onstart = () => {
+    audioStatus.textContent += "\nKõne käivitus.";
+  };
+
+  speech.onend = () => {
+    audioStatus.textContent += "\nKõne lõpetatud.";
+  };
+
+  speech.onerror = event => {
+    audioStatus.textContent += "\nHeliviga: " + event.error;
+  };
+
   speechSynthesis.speak(speech);
 }
 
@@ -55,42 +134,60 @@ function start() {
 
   if (recognition) return;
 
+  heard.textContent = "–";
+  answer.textContent = "";
+  audioStatus.textContent = "";
+  pendingAnswer = null;
+
   recognition = new SpeechRecognition();
   recognition.lang = "et-EE";
   recognition.interimResults = false;
+  recognition.continuous = false;
+
+  status.textContent = "Käivitan mikrofoni...";
 
   recognition.onstart = () => {
     status.textContent = "Kuulan...";
   };
 
-  recognition.onresult = (event) => {
-    const heard = event.results[0][0].transcript;
-    document.getElementById("heard").textContent = heard;
-    const command = heard.toLowerCase().trim();
+  recognition.onresult = event => {
+    const transcript = event.results[0][0].transcript;
+    heard.textContent = transcript;
+
+    const command = transcript.toLowerCase().trim();
 
     if (command.includes("alustan")) {
-      speak("Jep!");
+      pendingAnswer = "Jep!";
     } else if (command.includes("lõpetasin")) {
-      speak("Ta-daaa!");
+      pendingAnswer = "Ta-daaa!";
     } else if (command.includes("jätkame")) {
-      speak("Jep!");
+      pendingAnswer = "Jep!";
     } else if (command.includes("ootele")) {
-      speak("Ootel.");
+      pendingAnswer = "Ootel.";
     } else if (command.includes("stopp")) {
-      speak("Stopp.");
+      pendingAnswer = "Stopp.";
     } else {
-      speak("Oota, mida?");
+      pendingAnswer = "Oota, mida?";
     }
+
+    answer.textContent = pendingAnswer;
   };
 
-  recognition.onerror = (event) => {
-    status.textContent = "Viga: " + event.error;
+  recognition.onerror = event => {
+    status.textContent = "Kõnetuvastuse viga: " + event.error;
   };
 
   recognition.onend = () => {
     recognition = null;
-    if (status.textContent === "Kuulan...") {
+
+    if (!status.textContent.includes("viga")) {
       status.textContent = "Ootel";
+    }
+
+    if (pendingAnswer) {
+      const message = pendingAnswer;
+      pendingAnswer = null;
+      speak(message);
     }
   };
 
@@ -103,7 +200,14 @@ function start() {
 }
 
 function stop() {
-  if (recognition) recognition.stop();
+  pendingAnswer = null;
+  if (recognition) recognition.abort();
+
+  if ("speechSynthesis" in window) {
+    speechSynthesis.cancel();
+  }
+
+  status.textContent = "Peatatud";
 }
 </script>
 </body>
