@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="et">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trennilogi – häälkatse</title>
+<style>
+body {
+  font-family: system-ui, sans-serif;
+  padding: 24px;
+  text-align: center;
+}
+button {
+  font-size: 20px;
+  padding: 16px;
+  margin: 10px;
+}
+#heard {
+  font-size: 24px;
+  font-weight: bold;
+}
+</style>
+</head>
+<body>
+<h1>Trennilogi</h1>
+<p>Eestikeelse hääljuhtimise katse</p>
+
+<button onclick="start()">🎤 Kuula</button>
+<button onclick="stop()">Peata kuulamine</button>
+
+<p id="status">Ootel</p>
+<p id="heard">–</p>
+<p id="answer"></p>
+
+<script>
+const SpeechRecognition =
+  window.SpeechRecognition ||
+  window.webkitSpeechRecognition;
+
+const status = document.getElementById("status");
+let recognition;
+
+function speak(message) {
+  document.getElementById("answer").textContent = message;
+  const speech = new SpeechSynthesisUtterance(message);
+  speech.lang = "et-EE";
+  speechSynthesis.speak(speech);
+}
+
+function start() {
+  if (!SpeechRecognition) {
+    status.textContent = "Kõnetuvastus pole toetatud.";
+    return;
+  }
+
+  if (recognition) return;
+
+  recognition = new SpeechRecognition();
+  recognition.lang = "et-EE";
+  recognition.interimResults = false;
+
+  recognition.onstart = () => {
+    status.textContent = "Kuulan...";
+  };
+
+  recognition.onresult = (event) => {
+    const heard = event.results[0][0].transcript;
+    document.getElementById("heard").textContent = heard;
+    const command = heard.toLowerCase().trim();
+
+    if (command.includes("alustan")) {
+      speak("Jep!");
+    } else if (command.includes("lõpetasin")) {
+      speak("Ta-daaa!");
+    } else if (command.includes("jätkame")) {
+      speak("Jep!");
+    } else if (command.includes("ootele")) {
+      speak("Ootel.");
+    } else if (command.includes("stopp")) {
+      speak("Stopp.");
+    } else {
+      speak("Oota, mida?");
+    }
+  };
+
+  recognition.onerror = (event) => {
+    status.textContent = "Viga: " + event.error;
+  };
+
+  recognition.onend = () => {
+    recognition = null;
+    if (status.textContent === "Kuulan...") {
+      status.textContent = "Ootel";
+    }
+  };
+
+  try {
+    recognition.start();
+  } catch (error) {
+    recognition = null;
+    status.textContent = error.message;
+  }
+}
+
+function stop() {
+  if (recognition) recognition.stop();
+}
+</script>
+</body>
+</html>
